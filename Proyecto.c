@@ -38,6 +38,7 @@ typedef struct {
 void inicializarMapa(MapaMetro *mapa);
 void limpiarSaltoLinea(char *cadena);
 void detectarModoCaracas(MapaMetro *mapa);
+int calcularPermutacion(int n, int r);
 void cargarMapaTeclado(MapaMetro *mapa);
 int cargarMapaArchivo(MapaMetro *mapa, const char *nombreArchivo);
 void exportarTodasLasRutas(const MapaMetro *mapa, const char *nombreArchivo);
@@ -67,6 +68,7 @@ void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario);
 int main() {
     MapaMetro mapa;
     int opcion;
+    char buffer[MAX_LINEA];
     char nombreUsuario[MAX_NOMBRE];
     char nombreArchivo[MAX_NOMBRE];
 
@@ -74,8 +76,9 @@ int main() {
     printf("      SISTEMA DE GESTION DE RECORRIDOS DE METRO     \n");
     printf("====================================================\n");
     printf("Por favor, ingrese su nombre: ");
-    fgets(nombreUsuario, MAX_NOMBRE, stdin);
-    limpiarSaltoLinea(nombreUsuario);
+    if (fgets(nombreUsuario, MAX_NOMBRE, stdin) != NULL) {
+        limpiarSaltoLinea(nombreUsuario);
+    }
     if (strlen(nombreUsuario) == 0) {
         strcpy(nombreUsuario, "Usuario");
     }
@@ -91,11 +94,11 @@ int main() {
         printf("  3) Salir del programa\n");
         printf("----------------------------------------------------\n");
         printf("Seleccione una opcion: ");
-        if (scanf("%d", &opcion) != 1) {
-            while (getchar() != '\n');
-            opcion = 0;
+
+        opcion = 0;
+        if (fgets(buffer, sizeof(buffer), stdin) != NULL) {
+            sscanf(buffer, "%d", &opcion);
         }
-        getchar();
 
         switch (opcion) {
             case 1:
@@ -105,14 +108,15 @@ int main() {
 
             case 2:
                 printf("\nIngrese el nombre del archivo (ej. Caracas.txt, Bogota.txt, Valencia.txt): ");
-                fgets(nombreArchivo, MAX_NOMBRE, stdin);
-                limpiarSaltoLinea(nombreArchivo);
+                if (fgets(nombreArchivo, MAX_NOMBRE, stdin) != NULL) {
+                    limpiarSaltoLinea(nombreArchivo);
+                }
 
                 if (cargarMapaArchivo(&mapa, nombreArchivo)) {
                     printf("\n[OK] Mapa '%s' cargado con exito (%d estaciones).\n",
                            mapa.nombre_metro, mapa.num_estaciones);
                     if (mapa.es_caracas) {
-                        printf("[INFO] Modo Caracas activado: Calculo de tiempo (4 min/tramo) disponible.\n");
+                        printf("[INFO] Modo Caracas activado: Calculo de tiempo estimado (4 min/tramo) disponible.\n");
                     }
                     menuOperaciones(&mapa, nombreUsuario);
                 }
@@ -184,69 +188,131 @@ void detectarModoCaracas(MapaMetro *mapa) {
 }
 
 /**
+ * Calcula la permutacion sin repeticion P(n, r) = n! / (n - r)!
+ * Para r = 2 devuelve el maximo de conexiones dirigidas distintas posibles
+ * entre n estaciones (pares ordenados origen -> destino sin bucles).
+ */
+int calcularPermutacion(int n, int r) {
+    if (r < 0 || r > n) return 0;
+    int resultado = 1;
+    for (int i = 0; i < r; i++) {
+        resultado *= (n - i);
+    }
+    return resultado;
+}
+
+/**
  * Opcion 1 del Menu Principal: Permite al usuario introducir manualmente
- * el nombre del sistema de metro, sus estaciones (numeradas desde 1) y sus conexiones.
+ * el nombre del sistema de metro, sus estaciones y sus conexiones.
+ * Acota el maximo de conexiones mediante la permutacion P(N, 2), valida duplicados,
+ * utiliza lectura segura con fgets y ofrece un menu explicito para terminar antes.
  */
 void cargarMapaTeclado(MapaMetro *mapa) {
+    char buffer[MAX_LINEA];
     inicializarMapa(mapa);
 
     printf("\n--- CREACION MANUAL DE MAPA DE METRO ---\n");
     printf("Ingrese el nombre del sistema de metro: ");
-    fgets(mapa->nombre_metro, MAX_NOMBRE, stdin);
-    limpiarSaltoLinea(mapa->nombre_metro);
+    if (fgets(mapa->nombre_metro, MAX_NOMBRE, stdin) != NULL) {
+        limpiarSaltoLinea(mapa->nombre_metro);
+    }
+    if (strlen(mapa->nombre_metro) == 0) {
+        strcpy(mapa->nombre_metro, "METRO SIN NOMBRE");
+    }
     detectarModoCaracas(mapa);
 
-    do {
-        printf("Ingrese el numero de estaciones (1 a %d): ", MAX_ESTACIONES);
-        if (scanf("%d", &mapa->num_estaciones) != 1) {
-            while (getchar() != '\n');
-            mapa->num_estaciones = 0;
+    // Lectura segura del numero de estaciones
+    while (1) {
+        printf("Ingrese el numero de estaciones (2 a %d): ", MAX_ESTACIONES);
+        if (fgets(buffer, sizeof(buffer), stdin) == NULL) return;
+        if (sscanf(buffer, "%d", &mapa->num_estaciones) == 1 &&
+            mapa->num_estaciones >= 2 && mapa->num_estaciones <= MAX_ESTACIONES) {
+            break;
         }
-        getchar();
-    } while (mapa->num_estaciones < 1 || mapa->num_estaciones > MAX_ESTACIONES);
+        printf("[ERROR] Ingrese un numero entero valido entre 2 y %d.\n", MAX_ESTACIONES);
+    }
 
     printf("\n--- INGRESO DE ESTACIONES ---\n");
     for (int i = 1; i <= mapa->num_estaciones; i++) {
         mapa->estaciones[i].numero = i;
         printf("Nombre de la estacion %d: ", i);
-        fgets(mapa->estaciones[i].nombre, MAX_NOMBRE, stdin);
-        limpiarSaltoLinea(mapa->estaciones[i].nombre);
+        if (fgets(mapa->estaciones[i].nombre, MAX_NOMBRE, stdin) != NULL) {
+            limpiarSaltoLinea(mapa->estaciones[i].nombre);
+        }
+        if (strlen(mapa->estaciones[i].nombre) == 0) {
+            snprintf(mapa->estaciones[i].nombre, MAX_NOMBRE, "Estacion %d", i);
+        }
 
         if (mapa->es_caracas) {
-            int tipo = 1;
-            printf("  Tipo de parada para '%s' (1 = Regular, 2 = Transferencia): ",
+            printf("  Tipo de parada para '%s' (1 = Regular, 2 = Transferencia) [Enter = Regular]: ",
                    mapa->estaciones[i].nombre);
-            if (scanf("%d", &tipo) == 1 && (tipo == 1 || tipo == 2)) {
-                mapa->estaciones[i].tipo_parada = tipo;
+            if (fgets(buffer, sizeof(buffer), stdin) != NULL) {
+                int tipo = 1;
+                if (sscanf(buffer, "%d", &tipo) == 1 && (tipo == 1 || tipo == 2)) {
+                    mapa->estaciones[i].tipo_parada = tipo;
+                }
             }
-            getchar();
         }
     }
+
+    int maxConexiones = calcularPermutacion(mapa->num_estaciones, 2);
+    int conexionesRegistradas = 0;
 
     printf("\n--- INGRESO DE CONEXIONES DIRECTAS ---\n");
-    printf("Indique pares 'origen destino' (ej: 1 2). Ingrese '0 0' para terminar:\n");
-    int orig, dest;
-    while (1) {
-        printf("Conexion (origen destino): ");
-        if (scanf("%d %d", &orig, &dest) != 2) {
-            while (getchar() != '\n');
-            printf("[ERROR] Entrada invalida.\n");
+    printf("Maximo de combinaciones posibles P(%d, 2): %d\n",
+           mapa->num_estaciones, maxConexiones);
+
+    while (conexionesRegistradas < maxConexiones) {
+        int opcionSub = 0;
+        printf("\n----------------------------------------------------\n");
+        printf("  Conexiones registradas: %d de %d\n", conexionesRegistradas, maxConexiones);
+        printf("  1) Agregar una conexion directa\n");
+        printf("  2) Terminar carga de conexiones y continuar\n");
+        printf("----------------------------------------------------\n");
+        printf("Seleccione una opcion: ");
+
+        if (fgets(buffer, sizeof(buffer), stdin) == NULL) break;
+        if (sscanf(buffer, "%d", &opcionSub) != 1 || (opcionSub != 1 && opcionSub != 2)) {
+            printf("[ERROR] Opcion invalida. Ingrese 1 para agregar o 2 para terminar.\n");
             continue;
         }
-        getchar();
 
-        if (orig == 0 && dest == 0) break;
+        if (opcionSub == 2) {
+            printf("\n[INFO] Carga de conexiones finalizada por el usuario.\n");
+            break;
+        }
 
-        if (orig >= 1 && orig <= mapa->num_estaciones &&
-            dest >= 1 && dest <= mapa->num_estaciones && orig != dest) {
-            mapa->conexiones[orig][dest] = 1;
-            printf("  [OK] Conexion directa %s -> %s registrada.\n",
+        // Opcion 1: Pedir origen y destino
+        int orig, dest;
+        printf("Ingrese estacion origen y destino (ej: 1 2): ");
+        if (fgets(buffer, sizeof(buffer), stdin) == NULL) break;
+
+        if (sscanf(buffer, "%d %d", &orig, &dest) != 2) {
+            printf("  [ERROR] Formato invalido. Debe ingresar dos numeros separados por espacio.\n");
+            continue;
+        }
+
+        if (orig < 1 || orig > mapa->num_estaciones || dest < 1 || dest > mapa->num_estaciones) {
+            printf("  [ERROR] Estaciones fuera de rango (1 a %d).\n", mapa->num_estaciones);
+        } else if (orig == dest) {
+            printf("  [ERROR] Una estacion no puede conectarse consigo misma.\n");
+        } else if (mapa->conexiones[orig][dest] == 1) {
+            printf("  [AVISO] La conexion %s -> %s ya estaba registrada.\n",
                    mapa->estaciones[orig].nombre, mapa->estaciones[dest].nombre);
         } else {
-            printf("  [ERROR] Numeros de estacion fuera de rango o iguales.\n");
+            mapa->conexiones[orig][dest] = 1;
+            conexionesRegistradas++;
+            printf("  [OK] Conexion %s -> %s registrada (%d/%d).\n",
+                   mapa->estaciones[orig].nombre, mapa->estaciones[dest].nombre,
+                   conexionesRegistradas, maxConexiones);
         }
     }
-    printf("\n[OK] Mapa creado exitosamente.\n");
+
+    if (conexionesRegistradas == maxConexiones) {
+        printf("\n[INFO] Se alcanzo el limite maximo de combinaciones posibles P(%d, 2) = %d.\n",
+               mapa->num_estaciones, maxConexiones);
+    }
+    printf("[OK] Mapa creado exitosamente con %d conexiones.\n", conexionesRegistradas);
 }
 
 /**
@@ -668,6 +734,7 @@ void mostrarRutaEntreDos(const MapaMetro *mapa, const char *nombreUsuario, int o
  */
 void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario) {
     int opcion, est1, est2, maxN;
+    char buffer[MAX_LINEA];
     char archivoSalida[MAX_NOMBRE];
 
     do {
@@ -683,47 +750,66 @@ void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario) {
         printf("  6) Volver al menu principal\n");
         printf("----------------------------------------------------\n");
         printf("Seleccione una opcion: ");
-        if (scanf("%d", &opcion) != 1) {
-            while (getchar() != '\n');
-            opcion = 0;
+
+        opcion = 0;
+        if (fgets(buffer, sizeof(buffer), stdin) != NULL) {
+            sscanf(buffer, "%d", &opcion);
         }
-        getchar();
 
         switch (opcion) {
             case 1:
                 mostrarEstaciones(mapa);
                 break;
+
             case 2:
                 printf("Ingrese el numero de la estacion: ");
-                scanf("%d", &est1);
-                getchar();
-                mostrarConexionesDirectas(mapa, est1);
+                if (fgets(buffer, sizeof(buffer), stdin) != NULL && sscanf(buffer, "%d", &est1) == 1) {
+                    mostrarConexionesDirectas(mapa, est1);
+                } else {
+                    printf("[ERROR] Numero de estacion invalido.\n");
+                }
                 break;
+
             case 3:
                 printf("Ingrese el numero de la estacion origen: ");
-                scanf("%d", &est1);
-                printf("Ingrese el maximo de conexiones (N): ");
-                scanf("%d", &maxN);
-                getchar();
-                listarRutasMaxN(mapa, est1, maxN);
+                if (fgets(buffer, sizeof(buffer), stdin) != NULL && sscanf(buffer, "%d", &est1) == 1) {
+                    printf("Ingrese el maximo de conexiones (N): ");
+                    if (fgets(buffer, sizeof(buffer), stdin) != NULL && sscanf(buffer, "%d", &maxN) == 1) {
+                        listarRutasMaxN(mapa, est1, maxN);
+                    } else {
+                        printf("[ERROR] Numero maximo de conexiones invalido.\n");
+                    }
+                } else {
+                    printf("[ERROR] Estacion de origen invalida.\n");
+                }
                 break;
+
             case 4:
                 printf("Ingrese el numero de la estacion origen: ");
-                scanf("%d", &est1);
-                printf("Ingrese el numero de la estacion destino: ");
-                scanf("%d", &est2);
-                getchar();
-                mostrarRutaEntreDos(mapa, nombreUsuario, est1, est2);
+                if (fgets(buffer, sizeof(buffer), stdin) != NULL && sscanf(buffer, "%d", &est1) == 1) {
+                    printf("Ingrese el numero de la estacion destino: ");
+                    if (fgets(buffer, sizeof(buffer), stdin) != NULL && sscanf(buffer, "%d", &est2) == 1) {
+                        mostrarRutaEntreDos(mapa, nombreUsuario, est1, est2);
+                    } else {
+                        printf("[ERROR] Estacion destino invalida.\n");
+                    }
+                } else {
+                    printf("[ERROR] Estacion origen invalida.\n");
+                }
                 break;
+
             case 5:
                 printf("Ingrese el nombre del archivo de salida (ej. salida.txt): ");
-                fgets(archivoSalida, MAX_NOMBRE, stdin);
-                limpiarSaltoLinea(archivoSalida);
-                exportarTodasLasRutas(mapa, archivoSalida);
+                if (fgets(archivoSalida, MAX_NOMBRE, stdin) != NULL) {
+                    limpiarSaltoLinea(archivoSalida);
+                    exportarTodasLasRutas(mapa, archivoSalida);
+                }
                 break;
+
             case 6:
                 printf("\nRegresando al menu principal...\n");
                 break;
+
             default:
                 printf("\n[ERROR] Opcion invalida.\n");
         }
