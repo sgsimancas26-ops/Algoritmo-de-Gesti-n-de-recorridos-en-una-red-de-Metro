@@ -123,7 +123,7 @@ int main() {
                 break;
 
             case 3:
-                printf("\nHasta luego, %s! Cerrando el sistema.\n", nombreUsuario);
+                printf("\nHasta luego, %s! Gracias por usar el sistema.\n", nombreUsuario);
                 break;
 
             default:
