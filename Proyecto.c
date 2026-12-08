@@ -54,13 +54,15 @@ void calcularRutas(const MapaMetro *mapa, int origen, int destino,
 int reconstruirCamino(const TernaRuta cerrados[], int cantCerrados,
                       int origen, int destino, int camino[]);
 
-// Nivel 3: Visualizacion, Tiempos y Menus
+// Nivel 3: Visualizacion, Tiempos, Voz Neuronal y Menus
+void hablarTexto(const char *texto, int vozActiva);
 void mostrarEstaciones(const MapaMetro *mapa);
 void mostrarConexionesDirectas(const MapaMetro *mapa, int numEstacion);
 void listarRutasMaxN(const MapaMetro *mapa, int origen, int maxN);
 int calcularTiempoCaracas(const MapaMetro *mapa, const int camino[], int longitud);
-void mostrarRutaEntreDos(const MapaMetro *mapa, const char *nombreUsuario, int origen, int destino);
-void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario);
+void mostrarRutaEntreDos(const MapaMetro *mapa, const char *nombreUsuario,
+                         int origen, int destino, int vozActiva);
+void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario, int *vozActiva);
 
 /* =========================================================================
    FUNCIÓN PRINCIPAL (NIVEL 0)
@@ -68,6 +70,7 @@ void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario);
 int main() {
     MapaMetro mapa;
     int opcion;
+    int vozActiva = 0;
     char buffer[MAX_LINEA];
     char nombreUsuario[MAX_NOMBRE];
     char nombreArchivo[MAX_NOMBRE];
@@ -83,7 +86,24 @@ int main() {
         strcpy(nombreUsuario, "Usuario");
     }
 
-    printf("\nBienvenido(a), %s.\n", nombreUsuario);
+    printf("Desea activar el asistente de voz? (1 = Si, 0 = No): ");
+    if (fgets(buffer, sizeof(buffer), stdin) != NULL) {
+        int resp = 0;
+        if (sscanf(buffer, "%d", &resp) == 1 && resp == 1) {
+            vozActiva = 1;
+        }
+    }
+
+    printf("\nBienvenido(a), %s. [Asistente de voz: %s]\n",
+           nombreUsuario, vozActiva ? "ACTIVADO" : "DESACTIVADO");
+
+    if (vozActiva) {
+        char saludo[256];
+        snprintf(saludo, sizeof(saludo),
+                 "Bienvenido %s. Sistema de gestion de recorridos de metro iniciado.",
+                 nombreUsuario);
+        hablarTexto(saludo, vozActiva);
+    }
 
     do {
         printf("\n====================================================\n");
@@ -103,7 +123,7 @@ int main() {
         switch (opcion) {
             case 1:
                 cargarMapaTeclado(&mapa);
-                menuOperaciones(&mapa, nombreUsuario);
+                menuOperaciones(&mapa, nombreUsuario, &vozActiva);
                 break;
 
             case 2:
@@ -118,12 +138,24 @@ int main() {
                     if (mapa.es_caracas) {
                         printf("[INFO] Modo Caracas activado: Calculo de tiempo estimado (4 min/tramo) disponible.\n");
                     }
-                    menuOperaciones(&mapa, nombreUsuario);
+                    if (vozActiva) {
+                        char avisoCarga[256];
+                        snprintf(avisoCarga, sizeof(avisoCarga),
+                                 "Mapa %s cargado con exito, con %d estaciones.",
+                                 mapa.nombre_metro, mapa.num_estaciones);
+                        hablarTexto(avisoCarga, vozActiva);
+                    }
+                    menuOperaciones(&mapa, nombreUsuario, &vozActiva);
                 }
                 break;
 
             case 3:
-                printf("\nHasta luego, %s! Gracias por usar el sistema.\n", nombreUsuario);
+                printf("\nHasta luego, %s! Cerrando el sistema.\n", nombreUsuario);
+                if (vozActiva) {
+                    char despedida[200];
+                    snprintf(despedida, sizeof(despedida), "Hasta luego %s. Cerrando el sistema.", nombreUsuario);
+                    hablarTexto(despedida, vozActiva);
+                }
                 break;
 
             default:
@@ -221,7 +253,6 @@ void cargarMapaTeclado(MapaMetro *mapa) {
     }
     detectarModoCaracas(mapa);
 
-    // Lectura segura del numero de estaciones
     while (1) {
         printf("Ingrese el numero de estaciones (2 a %d): ", MAX_ESTACIONES);
         if (fgets(buffer, sizeof(buffer), stdin) == NULL) return;
@@ -282,7 +313,6 @@ void cargarMapaTeclado(MapaMetro *mapa) {
             break;
         }
 
-        // Opcion 1: Pedir origen y destino
         int orig, dest;
         printf("Ingrese estacion origen y destino (ej: 1 2): ");
         if (fgets(buffer, sizeof(buffer), stdin) == NULL) break;
@@ -319,7 +349,6 @@ void cargarMapaTeclado(MapaMetro *mapa) {
  * Opcion 2 del Menu Principal: Lee un mapa desde un archivo de texto.
  * Si no encuentra el archivo en la carpeta actual, busca un nivel arriba (../)
  * para soportar la ejecucion desde subcarpetas como 'output/'.
- * Carga literalmente el nombre del metro, estaciones y conexiones del archivo.
  */
 int cargarMapaArchivo(MapaMetro *mapa, const char *nombreArchivo) {
     FILE *archivo = fopen(nombreArchivo, "r");
@@ -341,7 +370,7 @@ int cargarMapaArchivo(MapaMetro *mapa, const char *nombreArchivo) {
 
     while (fgets(linea, sizeof(linea), archivo) != NULL) {
         limpiarSaltoLinea(linea);
-        if (strlen(linea) == 0) continue; // Ignorar lineas en blanco
+        if (strlen(linea) == 0) continue;
 
         if (strncmp(linea, "nombre del metro:", 17) == 0) {
             char *inicioNombre = linea + 17;
@@ -351,7 +380,7 @@ int cargarMapaArchivo(MapaMetro *mapa, const char *nombreArchivo) {
         } 
         else if (strncmp(linea, "numero de estaciones:", 21) == 0) {
             sscanf(linea + 21, "%d", &mapa->num_estaciones);
-            estadoLectura = 1; // Permite leer estaciones inmediatamente aunque falte la etiqueta "estaciones:"
+            estadoLectura = 1;
         } 
         else if (strcmp(linea, "estaciones:") == 0) {
             estadoLectura = 1;
@@ -367,7 +396,6 @@ int cargarMapaArchivo(MapaMetro *mapa, const char *nombreArchivo) {
                     mapa->estaciones[num].numero = num;
                     strcpy(mapa->estaciones[num].nombre, nombreEst);
                     
-                    // En Caracas, marcamos las estaciones de transferencia del archivo
                     if (mapa->es_caracas && (strstr(nombreEst, "PLAZA VENEZUELA") != NULL ||
                         strstr(nombreEst, "CAPUCHINOS") != NULL)) {
                         mapa->estaciones[num].tipo_parada = 2;
@@ -569,7 +597,7 @@ int reconstruirCamino(const TernaRuta cerrados[], int cantCerrados,
 
     while (actual != 0) {
         int idx = buscarIndicePorEstacion(cerrados, cantCerrados, actual);
-        if (idx == -1) return 0; // Estacion inalcanzable
+        if (idx == -1) return 0;
 
         inverso[pasos++] = actual;
         if (actual == origen) break;
@@ -583,8 +611,62 @@ int reconstruirCamino(const TernaRuta cerrados[], int cantCerrados,
 }
 
 /* =========================================================================
-   IMPLEMENTACIÓN DE FUNCIONES - NIVEL 3 (VISUALIZACIÓN, TIEMPO Y MENÚS)
+   IMPLEMENTACIÓN DE FUNCIONES - NIVEL 3 (VISUALIZACIÓN, VOZ NEURONAL Y MENÚS)
    ========================================================================= */
+
+/**
+ * Reproduce un mensaje por voz neuronal natural en espanol (edge-tts)
+ * usando la voz 'es-VE-SebastianNeural' y lo reproduce con Windows Media.
+ * Si no hay conexion a internet o no esta instalado edge-tts, usa
+ * automaticamente el sintetizador nativo de Windows como respaldo.
+ */
+void hablarTexto(const char *texto, int vozActiva) {
+    if (!vozActiva || texto == NULL || strlen(texto) == 0) return;
+
+    char textoLimpio[512];
+    int j = 0;
+    for (int i = 0; texto[i] != '\0' && j < (int)sizeof(textoLimpio) - 1; i++) {
+        if (texto[i] != '\'' && texto[i] != '\"') {
+            textoLimpio[j++] = texto[i];
+        }
+    }
+    textoLimpio[j] = '\0';
+
+    // 1. Generar audio MP3 con voz neuronal natural en espanol (Venezuela)
+    char cmdGenerar[1024];
+    snprintf(cmdGenerar, sizeof(cmdGenerar),
+             "edge-tts --voice es-VE-SebastianNeural --text \"%s\" --write-media temp_voz.mp3 >nul 2>&1",
+             textoLimpio);
+
+    int estado = system(cmdGenerar);
+
+    // 2. Si edge-tts genero el archivo correctamente, reproducirlo en segundo plano oculto
+    if (estado == 0) {
+        const char *cmdReproducir =
+            "powershell -WindowStyle Hidden -Command \""
+            "Add-Type -AssemblyName presentationCore; "
+            "$p = New-Object System.Windows.Media.MediaPlayer; "
+            "$p.Open([uri](Resolve-Path 'temp_voz.mp3').Path); "
+            "$p.Play(); "
+            "Start-Sleep -Milliseconds 600; "
+            "while ($p.Position -lt $p.NaturalDuration.TimeSpan) { Start-Sleep -Milliseconds 150 }; "
+            "$p.Close();\"";
+        system(cmdReproducir);
+        remove("temp_voz.mp3");
+    } else {
+        // 3. Respaldo automatico sin internet (SAPI nativo de Windows en espanol)
+        char cmdRespaldo[1200];
+        snprintf(cmdRespaldo, sizeof(cmdRespaldo),
+                 "powershell -WindowStyle Hidden -Command \""
+                 "Add-Type -AssemblyName System.Speech; "
+                 "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                 "$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'es*' } | Select-Object -First 1; "
+                 "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; "
+                 "$s.Speak('%s');\"",
+                 textoLimpio);
+        system(cmdRespaldo);
+    }
+}
 
 /**
  * Opcion 1 del Submenu: Imprime por pantalla el nombre del mapa del metro
@@ -688,17 +770,21 @@ int calcularTiempoCaracas(const MapaMetro *mapa, const int camino[], int longitu
  * Opcion 4 del Submenu: Lista la ruta mas corta para ir de una estacion
  * (dada por el usuario) a otra (dada por el usuario). Dara sus nombres.
  * Si el mapa es de Caracas, muestra tambien el tiempo estimado.
+ * Si 'vozActiva' esta habilitado, narra el resultado por audio.
  */
-void mostrarRutaEntreDos(const MapaMetro *mapa, const char *nombreUsuario, int origen, int destino) {
+void mostrarRutaEntreDos(const MapaMetro *mapa, const char *nombreUsuario,
+                         int origen, int destino, int vozActiva) {
     if (origen < 1 || origen > mapa->num_estaciones ||
         destino < 1 || destino > mapa->num_estaciones) {
         printf("\n[ERROR] Una o ambas estaciones no existen en el mapa.\n");
+        hablarTexto("Error. Una o ambas estaciones no existen en el mapa.", vozActiva);
         return;
     }
 
     if (origen == destino) {
         printf("\n[INFO] %s, el origen y el destino son la misma estacion: %s.\n",
                nombreUsuario, mapa->estaciones[origen].nombre);
+        hablarTexto("El origen y el destino corresponden a la misma estacion.", vozActiva);
         return;
     }
 
@@ -712,6 +798,13 @@ void mostrarRutaEntreDos(const MapaMetro *mapa, const char *nombreUsuario, int o
     if (longitud == 0) {
         printf("\n[AVISO] %s, no existe ruta desde %s hasta %s.\n",
                nombreUsuario, mapa->estaciones[origen].nombre, mapa->estaciones[destino].nombre);
+        if (vozActiva) {
+            char msgError[300];
+            snprintf(msgError, sizeof(msgError),
+                     "%s, no existe ruta disponible desde %s hasta %s.",
+                     nombreUsuario, mapa->estaciones[origen].nombre, mapa->estaciones[destino].nombre);
+            hablarTexto(msgError, vozActiva);
+        }
         return;
     }
 
@@ -723,16 +816,41 @@ void mostrarRutaEntreDos(const MapaMetro *mapa, const char *nombreUsuario, int o
     }
     printf("\n--------------------------------------------------------------------\n");
     printf("  Total de conexiones: %d\n", longitud - 1);
+
+    int minutos = 0;
     if (mapa->es_caracas) {
-        printf("  Tiempo estimado    : %d minutos\n", calcularTiempoCaracas(mapa, camino, longitud));
+        minutos = calcularTiempoCaracas(mapa, camino, longitud);
+        printf("  Tiempo estimado    : %d minutos\n", minutos);
     }
     printf("====================================================================\n");
+
+    if (vozActiva) {
+        char mensajeVoz[512];
+        if (mapa->es_caracas) {
+            snprintf(mensajeVoz, sizeof(mensajeVoz),
+                     "%s, la ruta mas corta desde %s hasta %s tiene %d conexiones y un tiempo estimado de %d minutos.",
+                     nombreUsuario,
+                     mapa->estaciones[origen].nombre,
+                     mapa->estaciones[destino].nombre,
+                     longitud - 1,
+                     minutos);
+        } else {
+            snprintf(mensajeVoz, sizeof(mensajeVoz),
+                     "%s, la ruta mas corta desde %s hasta %s tiene %d conexiones.",
+                     nombreUsuario,
+                     mapa->estaciones[origen].nombre,
+                     mapa->estaciones[destino].nombre,
+                     longitud - 1);
+        }
+        hablarTexto(mensajeVoz, vozActiva);
+    }
 }
 
 /**
- * Segundo menu del programa cliente con los 6 casos de uso solicitados.
+ * Segundo menu del programa cliente con los 6 casos de uso solicitados
+ * mas el control para activar o silenciar el asistente de voz en caliente.
  */
-void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario) {
+void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario, int *vozActiva) {
     int opcion, est1, est2, maxN;
     char buffer[MAX_LINEA];
     char archivoSalida[MAX_NOMBRE];
@@ -740,14 +858,15 @@ void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario) {
     do {
         printf("\n----------------------------------------------------\n");
         printf("  MENU DE OPERACIONES: %s\n", mapa->nombre_metro);
-        printf("  Usuario activo: %s\n", nombreUsuario);
+        printf("  Usuario: %s | Voz: %s\n", nombreUsuario, (*vozActiva) ? "ON" : "OFF");
         printf("----------------------------------------------------\n");
         printf("  1) Imprimir nombre del metro y todas sus estaciones\n");
         printf("  2) Listar conexiones directas desde una estacion\n");
         printf("  3) Listar rutas mas cortas desde una estacion (max N conexiones)\n");
         printf("  4) Listar ruta mas corta entre dos estaciones\n");
         printf("  5) Exportar mapa y todas las rutas mas cortas a archivo\n");
-        printf("  6) Volver al menu principal\n");
+        printf("  6) Activar / Silenciar asistente de voz\n");
+        printf("  7) Volver al menu principal\n");
         printf("----------------------------------------------------\n");
         printf("Seleccione una opcion: ");
 
@@ -789,7 +908,7 @@ void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario) {
                 if (fgets(buffer, sizeof(buffer), stdin) != NULL && sscanf(buffer, "%d", &est1) == 1) {
                     printf("Ingrese el numero de la estacion destino: ");
                     if (fgets(buffer, sizeof(buffer), stdin) != NULL && sscanf(buffer, "%d", &est2) == 1) {
-                        mostrarRutaEntreDos(mapa, nombreUsuario, est1, est2);
+                        mostrarRutaEntreDos(mapa, nombreUsuario, est1, est2, *vozActiva);
                     } else {
                         printf("[ERROR] Estacion destino invalida.\n");
                     }
@@ -803,15 +922,26 @@ void menuOperaciones(MapaMetro *mapa, const char *nombreUsuario) {
                 if (fgets(archivoSalida, MAX_NOMBRE, stdin) != NULL) {
                     limpiarSaltoLinea(archivoSalida);
                     exportarTodasLasRutas(mapa, archivoSalida);
+                    if (*vozActiva) {
+                        hablarTexto("Archivo de rutas mas cortas exportado exitosamente.", *vozActiva);
+                    }
                 }
                 break;
 
             case 6:
+                *vozActiva = !(*vozActiva);
+                printf("\n[INFO] Asistente de voz %s.\n", (*vozActiva) ? "ACTIVADO" : "SILENCIADO");
+                if (*vozActiva) {
+                    hablarTexto("Asistente de voz activado.", *vozActiva);
+                }
+                break;
+
+            case 7:
                 printf("\nRegresando al menu principal...\n");
                 break;
 
             default:
                 printf("\n[ERROR] Opcion invalida.\n");
         }
-    } while (opcion != 6);
+    } while (opcion != 7);
 }
